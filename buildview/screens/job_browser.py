@@ -7,6 +7,7 @@ from textual.widgets.option_list import Option
 
 from buildview.backends.base import JobEntry
 from buildview.jobs import filter_jobs
+from buildview.screens.confirm import ConfirmScreen
 
 
 class JobBrowserScreen(Screen):
@@ -16,6 +17,7 @@ class JobBrowserScreen(Screen):
     BINDINGS = [
         ("q", "app.quit", "Quit"),
         ("l", "logout", "Log out / change server"),
+        ("escape", "logout", "Log out / change server"),
     ]
 
     def __init__(self):
@@ -87,5 +89,14 @@ class JobBrowserScreen(Screen):
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.app.handle_job_selected(event.option.id)
 
+    @work(exclusive=True, group="logout")
     async def action_logout(self) -> None:
-        await self.app.logout()
+        # push_screen_wait() requires an active worker.
+        confirmed = await self.app.push_screen_wait(
+            ConfirmScreen(
+                "Log out and forget the saved credentials for this server?",
+                confirm_label="Log out",
+            )
+        )
+        if confirmed:
+            await self.app.logout()

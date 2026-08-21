@@ -92,3 +92,28 @@ JobBrowserScreen #browser_form {
     height: 1fr;
     border: round grey;
 }
+
+ConfirmScreen {
+    align: center middle;
+}
+
+#confirm_dialog {
+    width: 60;
+    height: auto;
+    border: round grey;
+    padding: 1 2;
+}
+
+#confirm_message {
+    height: auto;
+    margin-bottom: 1;
+}
+
+#confirm_buttons {
+    height: auto;
+    align: right middle;
+}
+
+#confirm_buttons Button {
+    margin-left: 1;
+}
