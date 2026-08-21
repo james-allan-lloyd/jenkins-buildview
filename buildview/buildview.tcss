@@ -1,5 +1,16 @@
 /* vim: ft=css
  */
+Tree, RichLog, OptionList {
+    scrollbar-size: 1 1;
+    scrollbar-background: transparent;
+    scrollbar-background-hover: transparent;
+    scrollbar-background-active: transparent;
+    scrollbar-color: grey;
+    scrollbar-color-hover: orange;
+    scrollbar-color-active: orange;
+    scrollbar-corner-color: transparent;
+}
+
 ProjectInfo {
     height: 1;
     width: 1fr;
