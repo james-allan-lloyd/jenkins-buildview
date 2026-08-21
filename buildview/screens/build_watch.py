@@ -54,10 +54,10 @@ class BuildWatchScreen(Screen):
     url = reactive("")
     latest_build_ref: reactive[BuildRef | None] = reactive(None)
 
-    def __init__(self, url: str, backend: Backend, allow_back: bool = True):
+    def __init__(self, url: str, backend: Backend, server_url: str, allow_back: bool = True):
         super().__init__()
         self.backend = backend
-        self.server = None
+        self.server = self._hostname(server_url)
         self.allow_back = allow_back
         # Raw log text downloaded so far per stage id, so revisiting a stage
         # (or a stage that already finished before the user looked at it)
@@ -80,12 +80,19 @@ class BuildWatchScreen(Screen):
         yield ProjectInfo(id="project_info")
         yield BuildDisplay(id="build_display", backend=self.backend)
 
-    def watch_url(self, _, new) -> None:
-        if new is not None:
-            parsed_url = urlparse(new)
-            self.server = parsed_url.hostname
-            if parsed_url.port:
-                self.server += ":" + str(parsed_url.port)
+    @staticmethod
+    def _hostname(server_url: str) -> str | None:
+        """Jenkins job/build URLs are always absolute (same host as the
+        server), but AWX's job template URLs are relative
+        ("/api/v2/job_templates/5/") -- so the displayed server name is
+        derived from the app's own configured server URL, not the job's."""
+        parsed = urlparse(server_url)
+        if not parsed.hostname:
+            return None
+        host = parsed.hostname
+        if parsed.port:
+            host += ":" + str(parsed.port)
+        return host
 
     async def on_mount(self) -> None:
         self.update_latest_build()

@@ -18,13 +18,16 @@ CSS_PATH = str(Path(__file__).resolve().parents[2] / "buildview" / "buildview.tc
 class WatchApp(App):
     CSS_PATH = CSS_PATH
 
-    def __init__(self, url: str, backend: Backend):
+    def __init__(self, url: str, backend: Backend, server_url: str):
         super().__init__()
         self._url = url
         self._backend = backend
+        self._server_url = server_url
 
     async def on_mount(self) -> None:
-        self.push_screen(BuildWatchScreen(self._url, self._backend, allow_back=False))
+        self.push_screen(
+            BuildWatchScreen(self._url, self._backend, self._server_url, allow_back=False)
+        )
 
 
 def _leaf_nodes(node):
@@ -75,7 +78,7 @@ async def test_opening_an_already_finished_build_only_fetches_the_first_stage(je
     try:
         await _trigger_and_wait_for_completion(client, "simple-demo")
 
-        app = WatchApp(jenkins_url + "/job/simple-demo", JenkinsBackend(client))
+        app = WatchApp(jenkins_url + "/job/simple-demo", JenkinsBackend(client), jenkins_url)
         async with app.run_test(size=(160, 40)) as pilot:
             screen = app.screen
             tree = screen.query_one("#build_tree", Tree)
@@ -123,7 +126,7 @@ async def test_stage_tailing_and_caching_against_a_live_build(jenkins_url):
     try:
         await client.post("/job/parallel-nested-demo/build?delay=0sec")
 
-        app = WatchApp(jenkins_url + "/job/parallel-nested-demo", JenkinsBackend(client))
+        app = WatchApp(jenkins_url + "/job/parallel-nested-demo", JenkinsBackend(client), jenkins_url)
         async with app.run_test(size=(160, 40)) as pilot:
             screen = app.screen
             tree = screen.query_one("#build_tree", Tree)
@@ -207,7 +210,7 @@ async def test_opening_an_in_progress_build_skips_the_already_finished_backlog(j
             await asyncio.sleep(1)
         assert backlog_stage_id is not None, "build never formed a backlog before finishing"
 
-        app = WatchApp(jenkins_url + "/job/parallel-nested-demo", JenkinsBackend(client))
+        app = WatchApp(jenkins_url + "/job/parallel-nested-demo", JenkinsBackend(client), jenkins_url)
         async with app.run_test(size=(160, 40)) as pilot:
             screen = app.screen
 
@@ -245,7 +248,7 @@ async def test_ansi_escape_codes_in_real_log_output_are_decoded(jenkins_url):
     try:
         await _trigger_and_wait_for_completion(client, "simple-demo")
 
-        app = WatchApp(jenkins_url + "/job/simple-demo", JenkinsBackend(client))
+        app = WatchApp(jenkins_url + "/job/simple-demo", JenkinsBackend(client), jenkins_url)
         async with app.run_test(size=(160, 40)) as pilot:
             screen = app.screen
             tree = screen.query_one("#build_tree", Tree)

@@ -28,7 +28,7 @@ class FakeConsole:
 
 def make_screen(client: httpx.AsyncClient, fake_console: FakeConsole) -> BuildWatchScreen:
     backend = JenkinsBackend(client)
-    screen = BuildWatchScreen("http://fake/job/x", backend, allow_back=False)
+    screen = BuildWatchScreen("http://fake/job/x", backend, "http://fake", allow_back=False)
     screen.latest_build_ref = BuildRef(id="http://fake/job/x/1", url="http://fake/job/x/1")
     screen.query_one = lambda *a, **k: fake_console
     return screen

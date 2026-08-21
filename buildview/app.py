@@ -51,7 +51,9 @@ class JenkinsBuildViewApp(App):
         self.server_url = server
         client = build_http_client(server, username, token)
         self.backend = get_backend_class(server_type)(client)
-        self.push_screen(BuildWatchScreen(self.direct_url, self.backend, allow_back=False))
+        self.push_screen(
+            BuildWatchScreen(self.direct_url, self.backend, server, allow_back=False)
+        )
 
     async def _start_login_flow(self) -> None:
         credentials = self.credential_store.load()
@@ -93,7 +95,7 @@ class JenkinsBuildViewApp(App):
         self.push_screen(JobBrowserScreen())
 
     def handle_job_selected(self, job_url: str) -> None:
-        self.push_screen(BuildWatchScreen(job_url, self.backend))
+        self.push_screen(BuildWatchScreen(job_url, self.backend, self.server_url))
 
     async def logout(self) -> None:
         """Forget the current server/credentials and return to the login
