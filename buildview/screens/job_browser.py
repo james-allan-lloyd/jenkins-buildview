@@ -13,7 +13,10 @@ class JobBrowserScreen(Screen):
     """Lists jobs available on the configured Jenkins server, filterable
     by a search box. Selecting one starts following its builds."""
 
-    BINDINGS = [("q", "app.quit", "Quit")]
+    BINDINGS = [
+        ("q", "app.quit", "Quit"),
+        ("l", "logout", "Log out / change server"),
+    ]
 
     def __init__(self):
         super().__init__()
@@ -83,3 +86,6 @@ class JobBrowserScreen(Screen):
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.app.handle_job_selected(event.option.id)
+
+    async def action_logout(self) -> None:
+        await self.app.logout()

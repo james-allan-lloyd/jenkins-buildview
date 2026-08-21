@@ -70,3 +70,10 @@ Feature: Browsing and selecting a job or AWX job template
     Given a job is highlighted in the list
     When I press Enter, or click the job
     Then I am taken to the build watch screen for that job
+
+  Scenario: Logging out to change server
+    Given I am on the job browser screen
+    When I press "l"
+    Then the current backend connection is closed
+    And my saved credentials are cleared from the config file and keychain/fallback file
+    And I am returned to the login screen, ready to log in to a different Jenkins or AWX server

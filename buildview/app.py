@@ -95,6 +95,17 @@ class JenkinsBuildViewApp(App):
     def handle_job_selected(self, job_url: str) -> None:
         self.push_screen(BuildWatchScreen(job_url, self.backend))
 
+    async def logout(self) -> None:
+        """Forget the current server/credentials and return to the login
+        screen, so the user can log in to a different Jenkins or AWX
+        server."""
+        if self.backend is not None:
+            await self.backend.aclose()
+        self.backend = None
+        self.server_url = None
+        self.credential_store.clear()
+        self.switch_screen(LoginScreen())
+
     def action_toggle_dark(self) -> None:
         """An action to toggle dark mode."""
         self.dark = not self.dark
