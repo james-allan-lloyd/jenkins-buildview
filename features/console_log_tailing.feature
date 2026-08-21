@@ -95,3 +95,31 @@ Feature: Following build console output stage by stage
     When that log is rendered into the console
     Then the text is shown exactly as-is
     And it is never misinterpreted as styling syntax, however it's bracketed
+
+  # Common when a build step colours its own output (many CLI tools do this
+  # automatically, and Jenkins' AnsiColor plugin injects these codes too).
+  # The stages/log endpoint returns the raw bytes as-is, codes included --
+  # buildview decodes them itself rather than showing the escape sequences
+  # as literal garbage or leaving them inert.
+  Scenario: A stage's raw output contains ANSI colour/style codes
+    Given a stage's console log contains raw ANSI escape codes
+    When that log is rendered into the console
+    Then the text is shown with the corresponding colours and styles applied
+    And the raw escape codes themselves are not visible in the console
+    And a style opened on one line that isn't reset carries over correctly to the following lines
+
+  # The stages/log endpoint has no way to signal "this line isn't finished
+  # yet" -- it just returns however much text exists right now. Deciding a
+  # line is "done" too early would mean decoding (and rendering) it a second
+  # time once the rest of the line arrives.
+  Scenario: A line is still being written when buildview polls
+    Given the latest fetched text for the active stage ends mid-line, with no trailing newline
+    Then that trailing partial line is held back, not decoded or shown yet
+    When a later poll completes that line
+    Then the whole line is decoded and shown at once, correctly styled
+    And it is not duplicated or shown twice
+
+  Scenario: A stage finishes with an unterminated final line
+    Given a stage has finished
+    And its last line of output has no trailing newline
+    Then that final line is still decoded and shown, since no more text is coming for it

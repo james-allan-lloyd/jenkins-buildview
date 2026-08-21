@@ -5,10 +5,13 @@ against, pre-loaded with two pipeline jobs:
 
 - `parallel-nested-demo` — nested and parallel stages (the main case for
   the stage-tree/console rendering).
-- `simple-demo` — a plain 3-stage linear pipeline (Build/Test/Deploy). Its
-  main purpose is just giving the job-browser's search list a second entry,
-  since a couple of things (e.g. up/down navigation between list items) are
-  awkward to test manually with only one job in the list.
+- `simple-demo` — a plain linear pipeline (Build/Test/Deploy, plus a
+  Colored Output stage that prints raw ANSI escape codes without the
+  AnsiColor plugin). Its main purpose is just giving the job-browser's
+  search list a second entry, since a couple of things (e.g. up/down
+  navigation between list items) are awkward to test manually with only one
+  job in the list; the Colored Output stage exists to exercise buildview's
+  own ANSI decoding directly against real Jenkins log output.
 
 ## Usage
 
@@ -73,9 +76,21 @@ docker exec jenkins-test-jenkins-1 \
 docker restart jenkins-test-jenkins-1
 ```
 
-Jenkinsfiles under `pipelines/` aren't affected by this — the seed script
-reads them straight from the image path (`/usr/share/jenkins/ref/pipelines/…`)
-every time it runs, so editing those and rebuilding is enough on its own.
+**Jenkinsfiles under `pipelines/` are affected by this too, and in a less
+obvious way:** the seed script only reads a Jenkinsfile's contents when it
+*creates* the job (`jenkins.getItem(jobName) == null`); Jenkins then stores
+that pipeline script inside the job itself (on the persistent volume), not
+as a live reference to the file. So if the job already exists, editing its
+Jenkinsfile and rebuilding the image has **no effect at all** on what that
+job actually runs — not even a stale-copy issue, just silently ignored.
+To pick up a Jenkinsfile change for a job that already exists, either do
+the clean-slate rebuild above, or delete just that job and restart so the
+seed script recreates it:
+
+```shell
+curl -u admin:admin -X POST 'http://localhost:8080/job/simple-demo/doDelete'
+docker restart jenkins-test-jenkins-1
+```
 
 ## Root cause of "the API no longer works" (fixed)
 

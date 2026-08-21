@@ -4,6 +4,8 @@ from urllib.parse import urlparse
 
 import httpx
 import textual
+from rich.ansi import AnsiDecoder
+from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.reactive import reactive
@@ -60,8 +62,15 @@ class BuildWatchScreen(Screen):
         self.allow_back = allow_back
         # Raw log text downloaded so far per stage id, so revisiting a stage
         # (or a stage that already finished before the user looked at it)
-        # doesn't need to hit the network again.
+        # doesn't need to hit the network again. rendered_cache holds the
+        # same content already ANSI-decoded into styled Text (as a list of
+        # pieces, so building it up doesn't mean repeatedly recopying an
+        # ever-growing Text object); _ansi_decoders/_ansi_pending are the
+        # per-stage decoder state (see _consume_ansi_chunk).
         self.log_cache: dict[str, str] = {}
+        self.rendered_cache: dict[str, list[Text]] = {}
+        self._ansi_decoders: dict[str, AnsiDecoder] = {}
+        self._ansi_pending: dict[str, str] = {}
         self.current_stage_id: str | None = None
         self.viewing_stage_id: str | None = None
         self.following_latest = True
@@ -120,18 +129,54 @@ class BuildWatchScreen(Screen):
         console = self.query_one("#console", Console)
         console.set_title(stage["name"])
         console.clear()
-        cached = self.log_cache.get(stage["id"])
-        if cached:
-            console.append(cached)
-        elif stage["id"] != self.current_stage_id:
-            # Not cached, and not the stage watch_stage() is already polling
-            # -- e.g. a finished stage in an already-complete build that we
-            # never eagerly downloaded. Fetch it on demand instead.
+        pieces = self.rendered_cache.get(stage["id"])
+        if pieces:
+            console.append(Text("").join(pieces))
+        elif stage["id"] not in self.log_cache and stage["id"] != self.current_stage_id:
+            # Not fetched yet, and not the stage watch_stage() is already
+            # polling -- e.g. a finished stage in an already-complete build
+            # that we never eagerly downloaded. Fetch it on demand instead.
             self._fetch_stage_log_once(stage["id"])
+
+    def _consume_ansi_chunk(self, node_id: str, chunk: str) -> Text | None:
+        """Decode newly-arrived raw text for a stage into styled Text, using
+        a decoder instance that's kept per-stage so ANSI state (an open
+        color that isn't reset until a later line, etc.) carries correctly
+        across chunks and polls. Any text after the last newline seen so far
+        is held back rather than decoded immediately -- Jenkins may still be
+        mid-way through writing that line, and decoding it prematurely would
+        mean re-decoding (and re-rendering) it once the rest arrives."""
+        pending = self._ansi_pending.get(node_id, "") + chunk
+        decodable, newline, remainder = pending.rpartition("\n")
+        self._ansi_pending[node_id] = remainder
+        if not decodable:
+            return None
+
+        decoder = self._ansi_decoders.setdefault(node_id, AnsiDecoder())
+        decoded = Text("\n").join(decoder.decode(decodable + newline))
+        decoded.append("\n")
+        self.rendered_cache.setdefault(node_id, []).append(decoded)
+        return decoded
+
+    def _flush_ansi_pending(self, node_id: str) -> Text | None:
+        """Decode whatever's left in the pending buffer once a stage is
+        known to be finished (so there's no more text coming that could
+        still complete that trailing line)."""
+        pending = self._ansi_pending.pop(node_id, "")
+        if not pending:
+            return None
+
+        decoder = self._ansi_decoders.setdefault(node_id, AnsiDecoder())
+        decoded = Text("\n").join(decoder.decode(pending))
+        self.rendered_cache.setdefault(node_id, []).append(decoded)
+        return decoded
 
     @work()
     async def _fetch_stage_log_once(self, node_id: str) -> None:
         await self._tail_stage_log(node_id)
+        decoded = self._flush_ansi_pending(node_id)
+        if decoded is not None and self.viewing_stage_id == node_id:
+            self.query_one("#console", Console).append(decoded)
 
     @work(exclusive=True, exit_on_error=True, group="latest_build")
     async def update_latest_build(self) -> None:
@@ -216,8 +261,9 @@ class BuildWatchScreen(Screen):
                 if not chunk:
                     continue
                 new_pieces.append(chunk)
-                if self.viewing_stage_id == node_id:
-                    console.append(chunk)
+                decoded = self._consume_ansi_chunk(node_id, chunk)
+                if decoded is not None and self.viewing_stage_id == node_id:
+                    console.append(decoded)
 
         if new_pieces:
             self.log_cache[node_id] = cached + "".join(new_pieces)
@@ -240,6 +286,10 @@ class BuildWatchScreen(Screen):
 
             await asyncio.sleep(1)
 
+        decoded = self._flush_ansi_pending(node_id)
+        if decoded is not None and self.viewing_stage_id == node_id:
+            self.query_one("#console", Console).append(decoded)
+
     @work(exclusive=True, group="build_update")
     async def update_build(self) -> None:
         try:
@@ -256,6 +306,9 @@ class BuildWatchScreen(Screen):
                 await asyncio.sleep(1)
 
             self.log_cache = {}
+            self.rendered_cache = {}
+            self._ansi_decoders = {}
+            self._ansi_pending = {}
             self.current_stage_id = None
             self.viewing_stage_id = None
             self.following_latest = True

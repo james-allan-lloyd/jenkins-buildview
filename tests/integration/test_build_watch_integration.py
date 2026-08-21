@@ -79,15 +79,15 @@ async def test_opening_an_already_finished_build_only_fetches_the_first_stage(je
             tree = screen.query_one("#build_tree", Tree)
 
             for _ in range(15):
-                if len(list(_leaf_nodes(tree.root))) >= 3:
+                if len(list(_leaf_nodes(tree.root))) >= 4:
                     break
                 await pilot.pause(1)
 
             leaves = list(_leaf_nodes(tree.root))
-            assert len(leaves) == 3
+            assert len(leaves) == 4
 
             # Give the fast path a moment to settle, then confirm only the
-            # first stage was downloaded -- not all three.
+            # first stage was downloaded -- not all of them.
             await pilot.pause(1)
             assert screen.current_stage_id is None  # nothing is "live"
             assert list(screen.log_cache.keys()) == [leaves[0].data["id"]]
@@ -95,13 +95,14 @@ async def test_opening_an_already_finished_build_only_fetches_the_first_stage(je
 
             # Selecting a stage that was never eagerly downloaded fetches it
             # lazily, on demand.
-            screen.on_tree_node_selected(type("Msg", (), {"node": leaves[2]})())
+            screen.on_tree_node_selected(type("Msg", (), {"node": leaves[-1]})())
             for _ in range(15):
-                if leaves[2].data["id"] in screen.log_cache:
+                if leaves[-1].data["id"] in screen.log_cache:
                     break
                 await pilot.pause(1)
-            assert leaves[2].data["id"] in screen.log_cache
+            assert leaves[-1].data["id"] in screen.log_cache
             assert leaves[1].data["id"] not in screen.log_cache
+            assert leaves[2].data["id"] not in screen.log_cache
     finally:
         await client.aclose()
 
@@ -224,5 +225,53 @@ async def test_opening_an_in_progress_build_skips_the_already_finished_backlog(j
                 await pilot.pause(1)
             build = screen.query_one("#build_display").build
             assert build is not None and build["complete"]
+    finally:
+        await client.aclose()
+
+
+async def test_ansi_escape_codes_in_real_log_output_are_decoded(jenkins_url):
+    """End-to-end against the real "Colored Output" stage in simple-demo,
+    which prints raw ANSI escape codes with a plain `sh`/`printf` step (no
+    AnsiColor plugin involved) -- confirms buildview decodes actual Jenkins
+    log bytes into styled Text, rather than showing the raw escape
+    sequences or leaving them inert."""
+    client = httpx.AsyncClient(
+        base_url=jenkins_url,
+        auth=("admin", "admin"),
+        headers={"Accept": "application/json, text/javascript, */*; q=0.01"},
+    )
+    try:
+        await _trigger_and_wait_for_completion(client, "simple-demo")
+
+        app = WatchApp(jenkins_url + "/job/simple-demo", client)
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen = app.screen
+            tree = screen.query_one("#build_tree", Tree)
+
+            for _ in range(15):
+                if len(list(_leaf_nodes(tree.root))) >= 4:
+                    break
+                await pilot.pause(1)
+
+            leaves = list(_leaf_nodes(tree.root))
+            colored_node = next(n for n in leaves if n.data["name"] == "Colored Output")
+
+            screen.on_tree_node_selected(type("Msg", (), {"node": colored_node})())
+            for _ in range(15):
+                if colored_node.data["id"] in screen.rendered_cache:
+                    break
+                await pilot.pause(1)
+
+            raw = screen.log_cache[colored_node.data["id"]]
+            assert "\x1b[" in raw  # the raw fetch really does contain escape codes
+
+            pieces = screen.rendered_cache[colored_node.data["id"]]
+            plain = "".join(p.plain for p in pieces)
+            assert "\x1b" not in plain  # but none of that leaks into the rendered text
+            assert "green" in plain
+            assert "bold red" in plain
+
+            styled_spans = [span for piece in pieces for span in piece.spans if span.style]
+            assert styled_spans, "expected at least one ANSI-derived style span"
     finally:
         await client.aclose()

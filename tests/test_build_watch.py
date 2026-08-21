@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import httpx
+from rich.text import Text
 
 from buildview.screens.build_watch import BuildWatchScreen
 
@@ -30,6 +31,10 @@ def make_screen(client: httpx.AsyncClient, fake_console: FakeConsole) -> BuildWa
     return screen
 
 
+def _rendered_plain(fake_console: FakeConsole) -> str:
+    return "".join(piece.plain for piece in fake_console.appended)
+
+
 async def test_tail_stage_log_merges_growing_log_across_polls():
     full_text = "".join(f"line {i}\n" for i in range(2000))
     growth_points = [500, 3000, 8000, len(full_text)]
@@ -56,9 +61,14 @@ async def test_tail_stage_log_merges_growing_log_across_polls():
     try:
         for cutoff in growth_points:
             await screen._tail_stage_log("n1")
-            expected = full_text[:cutoff]
-            assert screen.log_cache["n1"] == expected
-            assert "".join(fake_console.appended) == expected
+            assert screen.log_cache["n1"] == full_text[:cutoff]
+
+        # growth_points' cutoffs don't all land on a line boundary, so
+        # rendering of a still-incomplete trailing line is deliberately held
+        # back until it's confirmed complete -- only check the fully
+        # rendered result once every poll (including the final, complete
+        # one) has happened.
+        assert _rendered_plain(fake_console) == full_text
     finally:
         await client.aclose()
 
@@ -66,7 +76,7 @@ async def test_tail_stage_log_merges_growing_log_across_polls():
 async def test_tail_stage_log_does_not_append_when_viewing_a_different_stage():
     fake_console = FakeConsole()
     client = httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda r: httpx.Response(200, text="hello world")),
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, text="hello world\n")),
         base_url="http://fake",
     )
     screen = make_screen(client, fake_console)
@@ -74,7 +84,7 @@ async def test_tail_stage_log_does_not_append_when_viewing_a_different_stage():
 
     try:
         await screen._tail_stage_log("n1")
-        assert screen.log_cache["n1"] == "hello world"
+        assert screen.log_cache["n1"] == "hello world\n"
         assert fake_console.appended == []
     finally:
         await client.aclose()
@@ -83,17 +93,79 @@ async def test_tail_stage_log_does_not_append_when_viewing_a_different_stage():
 async def test_tail_stage_log_only_appends_the_new_suffix_when_cache_is_warm():
     fake_console = FakeConsole()
     client = httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda r: httpx.Response(200, text="abcdef")),
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, text="abc\ndef\n")),
         base_url="http://fake",
     )
     screen = make_screen(client, fake_console)
     screen.viewing_stage_id = "n1"
-    screen.log_cache["n1"] = "abc"
+    screen.log_cache["n1"] = "abc\n"
 
     try:
         await screen._tail_stage_log("n1")
-        assert screen.log_cache["n1"] == "abcdef"
-        assert fake_console.appended == ["def"]
+        assert screen.log_cache["n1"] == "abc\ndef\n"
+        assert _rendered_plain(fake_console) == "def\n"
+    finally:
+        await client.aclose()
+
+
+async def test_consume_ansi_chunk_applies_ansi_colour_styling():
+    fake_console = FakeConsole()
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200)), base_url="http://fake"
+    )
+    screen = make_screen(client, fake_console)
+
+    try:
+        decoded = screen._consume_ansi_chunk("n1", "plain \x1b[32mgreen\x1b[0m text\n")
+        assert decoded is not None
+        assert decoded.plain == "plain green text\n"
+        # Confirm the "green" portion carries an actual colour style, not
+        # just plain text with the escape codes stripped.
+        styled_spans = [s for s in decoded.spans if s.style]
+        assert styled_spans
+        assert decoded.plain[styled_spans[0].start : styled_spans[0].end] == "green"
+    finally:
+        await client.aclose()
+
+
+async def test_consume_ansi_chunk_holds_back_an_incomplete_trailing_line():
+    fake_console = FakeConsole()
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200)), base_url="http://fake"
+    )
+    screen = make_screen(client, fake_console)
+
+    try:
+        # No newline yet -- Jenkins might still be mid-way through writing
+        # this line, so nothing should be decoded/rendered for it yet.
+        decoded = screen._consume_ansi_chunk("n1", "still being written")
+        assert decoded is None
+        assert screen._ansi_pending["n1"] == "still being written"
+
+        # The rest of the line arrives, completing it.
+        decoded = screen._consume_ansi_chunk("n1", " ...done\n")
+        assert decoded is not None
+        assert decoded.plain == "still being written ...done\n"
+        assert screen._ansi_pending["n1"] == ""
+    finally:
+        await client.aclose()
+
+
+async def test_flush_ansi_pending_decodes_a_final_line_with_no_trailing_newline():
+    fake_console = FakeConsole()
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200)), base_url="http://fake"
+    )
+    screen = make_screen(client, fake_console)
+
+    try:
+        assert screen._consume_ansi_chunk("n1", "last line, no newline") is None
+
+        decoded = screen._flush_ansi_pending("n1")
+        assert decoded is not None
+        assert decoded.plain == "last line, no newline"
+        assert "n1" not in screen._ansi_pending
+        assert [p.plain for p in screen.rendered_cache["n1"]] == ["last line, no newline"]
     finally:
         await client.aclose()
 
@@ -105,7 +177,8 @@ async def test_selecting_a_finished_stage_shows_its_cached_log_and_stops_followi
     )
     screen = make_screen(client, fake_console)
     screen.current_stage_id = "running-stage"
-    screen.log_cache["finished-stage"] = "some finished output"
+    screen.log_cache["finished-stage"] = "some finished output\n"
+    screen.rendered_cache["finished-stage"] = [Text("some finished output\n")]
 
     try:
         node = SimpleNamespace(data={"id": "finished-stage", "name": "Finished Stage"})
@@ -113,7 +186,7 @@ async def test_selecting_a_finished_stage_shows_its_cached_log_and_stops_followi
 
         assert screen.following_latest is False
         assert screen.viewing_stage_id == "finished-stage"
-        assert fake_console.appended == ["some finished output"]
+        assert _rendered_plain(fake_console) == "some finished output\n"
     finally:
         await client.aclose()
 
@@ -164,7 +237,8 @@ async def test_show_stage_log_does_not_refetch_an_already_cached_stage():
     )
     screen = make_screen(client, fake_console)
     screen.current_stage_id = None
-    screen.log_cache["old-stage"] = "already downloaded"
+    screen.log_cache["old-stage"] = "already downloaded\n"
+    screen.rendered_cache["old-stage"] = [Text("already downloaded\n")]
 
     fetched = []
     screen._fetch_stage_log_once = lambda node_id: fetched.append(node_id)
@@ -172,7 +246,7 @@ async def test_show_stage_log_does_not_refetch_an_already_cached_stage():
     try:
         screen.show_stage_log({"id": "old-stage", "name": "Old Stage"})
         assert fetched == []
-        assert fake_console.appended == ["already downloaded"]
+        assert _rendered_plain(fake_console) == "already downloaded\n"
     finally:
         await client.aclose()
 
@@ -185,7 +259,8 @@ async def test_selecting_the_running_stage_resumes_following():
     screen = make_screen(client, fake_console)
     screen.current_stage_id = "running-stage"
     screen.following_latest = False
-    screen.log_cache["running-stage"] = "live output so far"
+    screen.log_cache["running-stage"] = "live output so far\n"
+    screen.rendered_cache["running-stage"] = [Text("live output so far\n")]
 
     try:
         node = SimpleNamespace(data={"id": "running-stage", "name": "Running Stage"})
