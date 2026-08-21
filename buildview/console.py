@@ -77,8 +77,8 @@ def log_to_rich_text(input: str) -> Text:
 
 
 class Console(Static):
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, backend):
+        self.backend = backend
         self.prev_focus = None
         super().__init__(id="console")
 

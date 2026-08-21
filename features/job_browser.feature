@@ -1,17 +1,24 @@
-Feature: Browsing and selecting a Jenkins job
+Feature: Browsing and selecting a job or AWX job template
   As a logged-in user
   I want to search across all jobs on the server, including ones nested in
-  folders and multibranch pipelines
+  folders and multibranch pipelines (Jenkins) or organized by organization
+  (AWX)
   So that I can quickly find and start following the one I care about
 
   Background:
     Given I am on the job browser screen
 
-  Scenario: Jobs load on entry
+  Scenario: Jobs load on entry (Jenkins)
     When the screen mounts
     Then I see "Loading jobs..."
     And the full job list is fetched recursively, flattening folders and multibranch pipelines into a single list
     And each job is shown as "<folder> » <folder> » <job name>"
+
+  Scenario: Job templates load on entry (AWX)
+    When the screen mounts
+    Then I see "Loading jobs..."
+    And the full list of job templates is fetched, following pagination
+    And each job template is shown as "<organization name> » <template name>"
 
   Scenario: No jobs found
     Given the server has no buildable jobs

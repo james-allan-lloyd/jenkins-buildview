@@ -2,17 +2,18 @@ import os
 import sys
 from urllib.parse import urlparse
 
-import httpx
 from textual.app import App
 
-from buildview.auth import CredentialStore, Credentials, StorageBackend, build_http_client, validate
+from buildview.auth import CredentialStore, Credentials, StorageBackend, build_http_client
+from buildview.backends import Backend, get_backend_class
+from buildview.backends.detect import detect_server_type
 from buildview.screens.build_watch import BuildWatchScreen
 from buildview.screens.job_browser import JobBrowserScreen
 from buildview.screens.login import LoginScreen
 
 
 class JenkinsBuildViewApp(App):
-    """An app to watch Jenkins builds"""
+    """An app to watch Jenkins and AWX/Ansible Automation Platform builds"""
 
     BINDINGS = [
         ("d", "toggle_dark", "Toggle dark mode"),
@@ -25,7 +26,7 @@ class JenkinsBuildViewApp(App):
         super().__init__()
         self.direct_url = direct_url
         self.credential_store = CredentialStore()
-        self.client: httpx.AsyncClient | None = None
+        self.backend: Backend | None = None
         self.server_url: str | None = None
 
     async def on_mount(self) -> None:
@@ -45,28 +46,32 @@ class JenkinsBuildViewApp(App):
         parsed = urlparse(self.direct_url)
         server = f"{parsed.scheme}://{parsed.netloc}"
 
+        server_type = os.environ.get("SERVER_TYPE") or await detect_server_type(server) or "jenkins"
+
         self.server_url = server
-        self.client = build_http_client(server, username, token)
-        self.push_screen(BuildWatchScreen(self.direct_url, self.client, allow_back=False))
+        client = build_http_client(server, username, token)
+        self.backend = get_backend_class(server_type)(client)
+        self.push_screen(BuildWatchScreen(self.direct_url, self.backend, allow_back=False))
 
     async def _start_login_flow(self) -> None:
         credentials = self.credential_store.load()
         if credentials is not None:
             client = build_http_client(credentials.server, credentials.username, credentials.token)
-            if await validate(client):
-                self.client = client
+            backend = get_backend_class(credentials.server_type)(client)
+            if await backend.validate():
+                self.backend = backend
                 self.server_url = credentials.server
                 self.push_screen(JobBrowserScreen())
                 return
-            await client.aclose()
+            await backend.aclose()
 
         self.push_screen(LoginScreen())
 
-    def handle_login(self, credentials: Credentials, client: httpx.AsyncClient) -> None:
-        self.client = client
+    def handle_login(self, credentials: Credentials, backend: Backend) -> None:
+        self.backend = backend
         self.server_url = credentials.server
         try:
-            backend = self.credential_store.save(credentials)
+            store_backend = self.credential_store.save(credentials)
         except Exception as exc:
             self.notify(
                 f"{exc}\n\nYou'll need to log in again next time.",
@@ -75,7 +80,7 @@ class JenkinsBuildViewApp(App):
                 timeout=10,
             )
         else:
-            if backend is StorageBackend.FALLBACK_FILE:
+            if store_backend is StorageBackend.FALLBACK_FILE:
                 self.notify(
                     "No OS keychain available here (common on headless/SSH-only "
                     f"servers) — token saved to {self.credential_store.token_fallback_path} "
@@ -88,7 +93,7 @@ class JenkinsBuildViewApp(App):
         self.push_screen(JobBrowserScreen())
 
     def handle_job_selected(self, job_url: str) -> None:
-        self.push_screen(BuildWatchScreen(job_url, self.client))
+        self.push_screen(BuildWatchScreen(job_url, self.backend))
 
     def action_toggle_dark(self) -> None:
         """An action to toggle dark mode."""

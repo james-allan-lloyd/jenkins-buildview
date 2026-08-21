@@ -10,6 +10,12 @@ Feature: Application entry points and global controls
     And the job browser and login screen are never shown
     And there is no "back" out of the build watch screen
 
+  Scenario: Direct-URL mode server type
+    Given buildview is started with a job URL as a command-line argument
+    Then the server type is taken from the SERVER_TYPE environment variable if set
+    Otherwise it is auto-detected from the server URL
+    Otherwise it defaults to Jenkins
+
   Scenario: Interactive mode with valid saved credentials
     Given buildview is started with no command-line argument
     And valid credentials are already saved

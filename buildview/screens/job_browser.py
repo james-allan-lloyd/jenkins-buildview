@@ -5,7 +5,8 @@ from textual.screen import Screen
 from textual.widgets import Footer, Input, Label, OptionList, Static
 from textual.widgets.option_list import Option
 
-from buildview.jobs import JobEntry, fetch_jobs, filter_jobs
+from buildview.backends.base import JobEntry
+from buildview.jobs import filter_jobs
 
 
 class JobBrowserScreen(Screen):
@@ -36,7 +37,7 @@ class JobBrowserScreen(Screen):
     async def load_jobs(self) -> None:
         status = self.query_one("#browser_status", Label)
         try:
-            self._all_jobs = await fetch_jobs(self.app.client, self.app.server_url)
+            self._all_jobs = await self.app.backend.fetch_jobs(self.app.server_url)
         except Exception as exc:
             status.update(f"Failed to load jobs: {exc}")
             return

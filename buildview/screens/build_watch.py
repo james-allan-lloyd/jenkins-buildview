@@ -1,8 +1,6 @@
 import asyncio
-import json
 from urllib.parse import urlparse
 
-import httpx
 import textual
 from rich.ansi import AnsiDecoder
 from rich.text import Text
@@ -12,6 +10,7 @@ from textual.reactive import reactive
 from textual.screen import Screen
 from textual.widgets import Footer, Tree
 
+from buildview.backends.base import Backend, BuildRef
 from buildview.build_display import BuildDisplay
 from buildview.console import Console
 from buildview.project_info import ProjectInfo
@@ -53,11 +52,11 @@ class BuildWatchScreen(Screen):
     ]
 
     url = reactive("")
-    latest_build_url = reactive("")
+    latest_build_ref: reactive[BuildRef | None] = reactive(None)
 
-    def __init__(self, url: str, client: httpx.AsyncClient, allow_back: bool = True):
+    def __init__(self, url: str, backend: Backend, allow_back: bool = True):
         super().__init__()
-        self.client = client
+        self.backend = backend
         self.server = None
         self.allow_back = allow_back
         # Raw log text downloaded so far per stage id, so revisiting a stage
@@ -79,7 +78,7 @@ class BuildWatchScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Footer()
         yield ProjectInfo(id="project_info")
-        yield BuildDisplay(id="build_display", client=self.client)
+        yield BuildDisplay(id="build_display", backend=self.backend)
 
     def watch_url(self, _, new) -> None:
         if new is not None:
@@ -182,59 +181,19 @@ class BuildWatchScreen(Screen):
     async def update_latest_build(self) -> None:
         exiting = False
         while not exiting:
-            job_data = await self.client.get(
-                self.url + "/api/json?tree=lastBuild[url],fullDisplayName"
-            )
-            try:
-                job_data = job_data.json()
-            except json.JSONDecodeError:
-                raise Exception(f"Couldn't decode data: {job_data.content}")
+            job_status = await self.backend.get_job_status(self.url)
 
             project_info = self.query_one("#project_info", ProjectInfo)
             project_info.project = {
-                "name": job_data["fullDisplayName"],
+                "name": job_status.display_name,
                 "server": self.server,
             }
 
-            last_build = job_data.get("lastBuild")
-            if last_build is not None and last_build["url"] != self.latest_build_url:
-                self.latest_build_url = last_build["url"]
+            if job_status.latest_build is not None and job_status.latest_build != self.latest_build_ref:
+                self.latest_build_ref = job_status.latest_build
                 self.update_build()
 
             await asyncio.sleep(1)
-
-    async def _fetch_build_view(self) -> dict:
-        """Combine the core Jenkins build API (name/status/timing, which the
-        pipeline-graph-view plugin doesn't provide) with its stages/tree
-        endpoint (stage structure) into the shape BuildDisplay expects."""
-        build_response = await self.client.get(
-            self.latest_build_url + "/api/json",
-            params={"tree": "id,displayName,result,building,timestamp,duration"},
-        )
-        build_json = build_response.json()
-
-        tree_response = await self.client.get(self.latest_build_url + "/stages/tree")
-        tree_json = tree_response.json()["data"]
-
-        status = (
-            "IN_PROGRESS"
-            if build_json["building"]
-            else (build_json["result"] or "UNKNOWN")
-        )
-
-        build_view = {
-            "id": build_json["id"],
-            "name": build_json["displayName"],
-            "status": status,
-            "startTimeMillis": build_json["timestamp"],
-            "stages": tree_json["stages"],
-            "complete": tree_json["complete"],
-        }
-        if not build_json["building"]:
-            build_view["endTimeMillis"] = (
-                build_json["timestamp"] + build_json["duration"]
-            )
-        return build_view
 
     async def _tail_stage_log(self, node_id: str) -> None:
         """Fetch a stage's log (the stages/log endpoint has no offset param,
@@ -248,9 +207,7 @@ class BuildWatchScreen(Screen):
         new_pieces = []
         console = self.query_one("#console", Console)
 
-        async with self.client.stream(
-            "GET", self.latest_build_url + "/stages/log", params={"nodeId": node_id}
-        ) as response:
+        async with self.backend.stream_stage_log(self.latest_build_ref, node_id) as response:
             async for chunk in response.aiter_text():
                 chunk_start = seen
                 seen += len(chunk)
@@ -277,10 +234,8 @@ class BuildWatchScreen(Screen):
         while True:
             await self._tail_stage_log(node_id)
 
-            tree_response = await self.client.get(
-                self.latest_build_url + "/stages/tree"
-            )
-            current = _find_stage(tree_response.json()["data"]["stages"], node_id)
+            stages = await self.backend.fetch_stage_states(self.latest_build_ref)
+            current = _find_stage(stages, node_id)
             if current is None or current["state"] not in ACTIVE_STATES:
                 break
 
@@ -299,7 +254,7 @@ class BuildWatchScreen(Screen):
             build_display = self.query_one("#build_display", BuildDisplay)
 
             while True:
-                build = await self._fetch_build_view()
+                build = await self.backend.fetch_build_view(self.latest_build_ref)
                 build_display.build = build
                 if len(build["stages"]) > 0:
                     break
@@ -338,7 +293,7 @@ class BuildWatchScreen(Screen):
                 processed_ids.add(stage["id"])
 
             while True:
-                build = await self._fetch_build_view()
+                build = await self.backend.fetch_build_view(self.latest_build_ref)
                 build_display.build = build
 
                 pending = [
@@ -364,4 +319,4 @@ class BuildWatchScreen(Screen):
             raise
 
     async def action_build(self) -> None:
-        await self.client.post(self.url + "/build?delay=0sec")
+        await self.backend.trigger_build(self.url)

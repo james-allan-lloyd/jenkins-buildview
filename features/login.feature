@@ -1,6 +1,6 @@
-Feature: Logging in to a Jenkins server
+Feature: Logging in to a Jenkins or AWX server
   As a user with no saved credentials, or credentials that no longer work
-  I want to enter my Jenkins server, username and API token
+  I want to enter my server, username and API token/password
   So that buildview can authenticate me and remember me for next time
 
   Background:
@@ -50,3 +50,31 @@ Feature: Logging in to a Jenkins server
     And the saved server now rejects them (e.g. a revoked token)
     When the app starts
     Then I see the login screen
+
+  Scenario: Server type is detected automatically
+    Given I am on the login screen
+    When I enter a server URL and move focus away from the field
+    Then buildview probes the server for a Jenkins or AWX fingerprint, without needing credentials
+    And the "AWX" checkbox is set (or left unset) to match what was detected
+    And a status message reports what was detected
+
+  Scenario: Server type can't be auto-detected
+    Given I am on the login screen
+    When I enter a server URL and move focus away from the field
+    And neither a Jenkins nor an AWX fingerprint is found (or the server is unreachable)
+    Then I see a message asking me to check the "AWX" checkbox myself if this is an AWX server
+    And the checkbox is left as-is rather than being guessed
+
+  Scenario: Overriding the detected server type
+    Given auto-detection has set the "AWX" checkbox to a value
+    When I manually toggle the checkbox before submitting
+    Then my manual choice is used instead of the detected one
+
+  Scenario: Logging in to an AWX server
+    Given I am on the login screen
+    When I enter a server URL, username and password/token
+    And the "AWX" checkbox is checked
+    And I submit the form
+    Then buildview validates the credentials by calling "/api/v2/me/"
+    And I am taken to the job browser screen
+    And my credentials, including the AWX server type, are saved for next time

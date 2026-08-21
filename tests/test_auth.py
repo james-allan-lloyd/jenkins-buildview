@@ -1,10 +1,7 @@
 import json
 import stat
 
-import httpx
-import pytest
-
-from buildview.auth import CredentialStore, Credentials, StorageBackend, validate
+from buildview.auth import SERVICE_NAME, CredentialStore, Credentials, StorageBackend
 
 
 class FakeKeyring:
@@ -128,35 +125,27 @@ def test_clear_removes_fallback_token_file(tmp_path):
     assert store.load() is None
 
 
-@pytest.mark.asyncio
-async def test_validate_returns_true_for_200():
-    def handler(request):
-        assert request.url.path == "/whoAmI/api/json"
-        return httpx.Response(200, json={"name": "alice"})
+def test_save_then_load_round_trips_server_type(tmp_path):
+    store = make_store(tmp_path)
+    creds = Credentials(
+        server="https://awx.example.com", username="alice", token="secret", server_type="awx"
+    )
 
-    async with httpx.AsyncClient(
-        base_url="https://jenkins.example.com", transport=httpx.MockTransport(handler)
-    ) as client:
-        assert await validate(client) is True
+    store.save(creds)
+    loaded = store.load()
 
-
-@pytest.mark.asyncio
-async def test_validate_returns_false_for_401():
-    def handler(request):
-        return httpx.Response(401)
-
-    async with httpx.AsyncClient(
-        base_url="https://jenkins.example.com", transport=httpx.MockTransport(handler)
-    ) as client:
-        assert await validate(client) is False
+    assert loaded == creds
+    assert loaded.server_type == "awx"
+    assert json.loads(store.path.read_text())["server_type"] == "awx"
 
 
-@pytest.mark.asyncio
-async def test_validate_returns_false_on_network_error():
-    def handler(request):
-        raise httpx.ConnectError("boom", request=request)
+def test_load_defaults_server_type_to_jenkins_for_pre_refactor_config(tmp_path):
+    store = make_store(tmp_path)
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(json.dumps({"server": "https://jenkins.example.com", "username": "alice"}))
+    store._keyring.set_password(SERVICE_NAME, "https://jenkins.example.com|alice", "secret")
 
-    async with httpx.AsyncClient(
-        base_url="https://jenkins.example.com", transport=httpx.MockTransport(handler)
-    ) as client:
-        assert await validate(client) is False
+    loaded = store.load()
+
+    assert loaded is not None
+    assert loaded.server_type == "jenkins"

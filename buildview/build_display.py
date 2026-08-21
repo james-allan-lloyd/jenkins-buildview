@@ -38,12 +38,12 @@ class BuildDisplay(Static):
     build = reactive[dict | None](None)
     changesets = reactive[dict | None](None)
 
-    def __init__(self, id=None, client=None):
-        self.client = client
+    def __init__(self, id=None, backend=None):
+        self.backend = backend
         super().__init__(id=id)
 
     def compose(self) -> ComposeResult:
-        console = Console(client=self.client)
+        console = Console(backend=self.backend)
         tree = Tree(id="build_tree", label="Not built yet - press B to build")
         tree.border_title = "Stages"
         yield Vertical(

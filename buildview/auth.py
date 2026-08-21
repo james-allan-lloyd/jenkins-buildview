@@ -23,6 +23,7 @@ class Credentials:
     server: str
     username: str
     token: str
+    server_type: str = "jenkins"
 
 
 def config_path() -> Path:
@@ -41,14 +42,6 @@ def build_http_client(server: str, username: str, token: str) -> httpx.AsyncClie
             "Accept-Encoding": "gzip, deflate, br, zstd",
         },
     )
-
-
-async def validate(client: httpx.AsyncClient) -> bool:
-    try:
-        response = await client.get("/whoAmI/api/json", timeout=10)
-    except httpx.HTTPError:
-        return False
-    return response.status_code == 200
 
 
 class CredentialStore:
@@ -86,6 +79,10 @@ class CredentialStore:
         if not server or not username:
             return None
 
+        # Pre-refactor config files have no server_type key -- they can only
+        # ever have been Jenkins, since AWX support didn't exist yet.
+        server_type = data.get("server_type", "jenkins")
+
         token = None
         try:
             token = self._keyring.get_password(SERVICE_NAME, self._account(server, username))
@@ -101,12 +98,18 @@ class CredentialStore:
         if not token:
             return None
 
-        return Credentials(server=server, username=username, token=token)
+        return Credentials(server=server, username=username, token=token, server_type=server_type)
 
     def save(self, credentials: Credentials) -> StorageBackend:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(
-            json.dumps({"server": credentials.server, "username": credentials.username})
+            json.dumps(
+                {
+                    "server": credentials.server,
+                    "username": credentials.username,
+                    "server_type": credentials.server_type,
+                }
+            )
         )
 
         try:

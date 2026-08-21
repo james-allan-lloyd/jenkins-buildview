@@ -7,7 +7,7 @@ from rich.text import Text
 
 class ConsoleHostApp(App):
     def compose(self) -> ComposeResult:
-        yield Console(client=None)
+        yield Console(backend=None)
 
 
 async def test_append_does_not_crash_on_literal_square_brackets_in_log_text():

@@ -1,5 +1,5 @@
 Feature: Watching a job's pipeline build
-  As a user following a Jenkins job
+  As a user following a Jenkins job or an AWX job template
   I want to see its stage structure and always be looking at the most recent build
   So that I don't have to manually refresh or hunt for the latest run
 
@@ -68,3 +68,10 @@ Feature: Watching a job's pipeline build
     Given buildview was started with a job URL on the command line
     When I press Escape
     Then nothing happens -- there is no job browser to go back to
+
+  Scenario: Watching an AWX job run
+    Given I am following an AWX job template instead of a Jenkins job
+    Then the stage tree shows a single synthetic stage named "Output"
+    And that stage's state reflects the AWX job's status (queued/running/success/failure/aborted)
+    And its console shows the job's combined stdout, tailed live via "?format=ansi"
+    And triggering a build ("b") launches the job template instead of a Jenkins build

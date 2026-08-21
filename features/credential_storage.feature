@@ -6,7 +6,7 @@ Feature: Storing login credentials
   Scenario: Saving to the OS keychain (the common case)
     Given the OS has a working keychain / Secret Service provider
     When I log in successfully
-    Then the server and username are saved to "~/.config/jenkins-buildview/config.json"
+    Then the server, username and server type (Jenkins or AWX) are saved to "~/.config/jenkins-buildview/config.json"
     And the API token is saved to the OS keychain, not written to disk in plain text
 
   Scenario: Falling back when no OS keychain is available
@@ -41,3 +41,9 @@ Feature: Storing login credentials
     When the app starts
     Then buildview behaves as if no credentials were ever saved
     And I see the login screen
+
+  Scenario: Loading a config file saved before AWX support existed
+    Given the config file has a server and username but no server type recorded
+    When the app starts
+    Then the server type is assumed to be Jenkins
+    And login proceeds without requiring re-detection or re-entering credentials
