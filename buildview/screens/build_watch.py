@@ -326,4 +326,9 @@ class BuildWatchScreen(Screen):
             raise
 
     async def action_build(self) -> None:
-        await self.backend.trigger_build(self.url)
+        build_display = self.query_one("#build_display", BuildDisplay)
+        build_display.show_pending("Getting build information...")
+        try:
+            await self.backend.trigger_build(self.url)
+        except Exception as exc:
+            build_display.show_pending(f"Failed to trigger build: {exc}")

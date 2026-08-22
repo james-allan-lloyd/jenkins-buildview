@@ -37,6 +37,7 @@ def _sync_stage_nodes(tree_node, stages: list[dict]) -> None:
 class BuildDisplay(Static):
     build = reactive[dict | None](None)
     changesets = reactive[dict | None](None)
+    pending_message = reactive[str | None](None)
 
     def __init__(self, id=None, backend=None):
         self.backend = backend
@@ -81,7 +82,7 @@ class BuildDisplay(Static):
             tree.root.label += f" (changes: {change_str})"
 
     def update_time_since_build(self) -> None:
-        if self.build is not None:
+        if self.build is not None and self.pending_message is None:
             tree = self.query_one("#build_tree", Tree)
             self.update_root_label(tree)
 
@@ -89,7 +90,18 @@ class BuildDisplay(Static):
         tree = self.query_one("#build_tree", Tree)
         self.update_root_label(tree)
 
+    def show_pending(self, message: str) -> None:
+        """Give immediate feedback (e.g. after triggering a build) instead
+        of leaving the last build's stages on screen until the backend
+        confirms the new build exists, which can take several seconds
+        (Jenkins queues it before it gets a build number)."""
+        self.pending_message = message
+        tree = self.query_one("#build_tree", Tree)
+        tree.root.remove_children()
+        tree.root.label = message
+
     def watch_build(self, old_build, new_build) -> None:
+        self.pending_message = None
         tree = self.query_one("#build_tree", Tree)
         if new_build:
             if old_build is not None and new_build["id"] != old_build["id"]:
