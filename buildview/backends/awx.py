@@ -1,4 +1,5 @@
-from typing import AsyncContextManager
+import contextlib
+from typing import AsyncContextManager, AsyncIterator
 
 import arrow
 import httpx
@@ -81,9 +82,38 @@ class AWXBackend(Backend):
         return (await self.fetch_build_view(build_ref))["stages"]
 
     def stream_stage_log(self, build_ref: BuildRef, node_id: str) -> AsyncContextManager[httpx.Response]:
-        return self.client.stream(
-            "GET", build_ref.url.rstrip("/") + "/stdout/", params={"format": "ansi"}
-        )
+        """AWX's /stdout/ endpoint only serves the fully consolidated log
+        once a job has finished -- it doesn't reflect partial output while
+        a job is still running, unlike Jenkins' equivalent. `job_events`
+        (the same source AWX's own UI live-tails from) is populated
+        event-by-event as the job actually executes, so that's what's
+        polled here instead. The full text is reassembled from scratch on
+        every call (there's no cheap "since last time" fetch across
+        separate stream_stage_log calls) and handed back wrapped in a
+        Response so callers can keep diffing against it exactly like the
+        Jenkins backend's real streamed response."""
+
+        @contextlib.asynccontextmanager
+        async def _stream() -> AsyncIterator[httpx.Response]:
+            text = await self._fetch_stdout_from_job_events(build_ref)
+            yield httpx.Response(200, text=text)
+
+        return _stream()
+
+    async def _fetch_stdout_from_job_events(self, build_ref: BuildRef) -> str:
+        pieces: list[str] = []
+        url: str | None = build_ref.url.rstrip("/") + "/job_events/"
+        params: dict | None = {"order_by": "counter", "page_size": 200}
+        while url:
+            response = await self.client.get(url, params=params)
+            data = response.json()
+            for event in data.get("results", []):
+                stdout = event.get("stdout")
+                if stdout:
+                    pieces.append(stdout)
+            url = data.get("next")
+            params = None  # `next` is a full URL, already carrying query params
+        return "\n".join(pieces) + ("\n" if pieces else "")
 
     def _build_view_from_job(self, data: dict) -> dict:
         awx_status = data["status"]

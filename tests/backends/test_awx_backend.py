@@ -198,13 +198,32 @@ async def test_fetch_build_view_maps_awx_status_vocabulary(
 
 
 @pytest.mark.asyncio
-async def test_stream_stage_log_hits_stdout_endpoint_with_ansi_format():
-    seen = {}
+async def test_stream_stage_log_reassembles_stdout_from_job_events():
+    # AWX's /stdout/ endpoint only reflects a job's output once it has
+    # finished, not while it's still running -- job_events is what's
+    # populated live, event by event, so that's what stream_stage_log
+    # reads from instead. Two pages, to also exercise pagination.
+    seen_paths = []
+    call_count = {"n": 0}
 
     def handler(request):
-        seen["path"] = request.url.path
-        seen["query"] = request.url.query.decode()
-        return httpx.Response(200, text="hello\n")
+        seen_paths.append(request.url.path)
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "next": "/api/v2/jobs/42/job_events/?order_by=counter&page=2",
+                    "results": [
+                        {"counter": 1, "stdout": "PLAY [demo] ***"},
+                        {"counter": 2, "stdout": ""},
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"next": None, "results": [{"counter": 3, "stdout": "ok: [localhost]"}]},
+        )
 
     backend = AWXBackend(httpx.AsyncClient(base_url=BASE, transport=httpx.MockTransport(handler)))
     build_ref = BuildRef(id="42", url="/api/v2/jobs/42/")
@@ -214,6 +233,6 @@ async def test_stream_stage_log_hits_stdout_endpoint_with_ansi_format():
     finally:
         await backend.aclose()
 
-    assert seen["path"] == "/api/v2/jobs/42/stdout/"
-    assert seen["query"] == "format=ansi"
-    assert text == "hello\n"
+    assert seen_paths == ["/api/v2/jobs/42/job_events/", "/api/v2/jobs/42/job_events/"]
+    # empty-stdout events (e.g. non-output meta events) are skipped
+    assert text == "PLAY [demo] ***\nok: [localhost]\n"
